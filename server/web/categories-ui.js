@@ -1,5 +1,6 @@
 import { closeOverlay, confirmDialog, h, openOverlay } from './dom.js';
 import { CATEGORY_NAME_MAX, addCategory, categoryPosition, checkCategoryName, moveCategory, removeCategory, renameCategory, setMembership } from './logic.js';
+import { freeCategoryName } from './local-prefs.js';
 
 // Gestion des catégories personnelles depuis la page : créer, renommer, supprimer, déplacer, y mettre ou en retirer des sons. Les
 // modifications passent par `edit` (le magasin de préférences : visibles tout de suite, envoyées au serveur dans un instant).
@@ -7,7 +8,7 @@ import { CATEGORY_NAME_MAX, addCategory, categoryPosition, checkCategoryName, mo
 
 const ERROR_KEYS = { empty: 'category.error.empty', long: 'category.error.long', exists: 'category.error.exists' };
 
-export function createCategoryUi({ t, getState, edit }) {
+export function createCategoryUi({ t, getState, edit, exportCategory = null }) {
   /** Demande un nom de catégorie : Promise<string | null> (null si on annule). */
   function promptName({ title, ok, value = '', current = null }) {
     return new Promise((resolve) => {
@@ -70,6 +71,7 @@ export function createCategoryUi({ t, getState, edit }) {
       h('button', { class: 'btn row', id: 'category-rename', onclick: rename, text: `✏️ ${t('category.rename')}` }),
       h('button', { class: 'btn row', id: 'category-up', disabled: position.first, onclick: () => move(-1), text: `⬆️ ${t('category.moveUp')}` }),
       h('button', { class: 'btn row', id: 'category-down', disabled: position.last, onclick: () => move(1), text: `⬇️ ${t('category.moveDown')}` }),
+      exportCategory ? h('button', { class: 'btn row', id: 'category-export', onclick: () => { closeOverlay(); exportCategory(name); }, text: `💾 ${t('category.export')}` }) : null,
       h('button', { class: 'btn row danger', id: 'category-delete', onclick: remove, text: `🗑️ ${t('category.delete')}` }),
       h('button', { class: 'btn row', onclick: closeOverlay, text: t('sheet.close') }));
     const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) closeOverlay(); } }, sheet);
@@ -114,5 +116,13 @@ export function createCategoryUi({ t, getState, edit }) {
     openOverlay(overlay);
   }
 
-  return { createCategory, openCategorySheet, openCategoryPicker };
+  /** Crée une catégorie à partir d'un fichier importé : nom proposé (libre), puis les sons retrouvés. Renvoie le nom, ou null. */
+  async function importCategory(suggested, ids) {
+    const name = await promptName({ title: t('category.import.title'), ok: t('category.create'), value: freeCategoryName(getState().prefs, suggested) });
+    if (!name) return null;
+    edit((prefs) => ids.reduce((next, id) => setMembership(next, name, id, true), addCategory(prefs, name)));
+    return name;
+  }
+
+  return { createCategory, openCategorySheet, openCategoryPicker, importCategory };
 }

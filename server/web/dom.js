@@ -74,6 +74,16 @@ export function toast(message, kind = 'info') {
   setTimeout(() => el.remove(), kind === 'error' ? 5000 : 3000);
 }
 
+/** Fait télécharger un texte sous ce nom de fichier (lien temporaire vers un Blob : rien ne part sur le réseau). */
+export function downloadText(fileName, text, type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const link = h('a', { href: url, download: fileName, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 // ---------- Fenêtres superposées (menu, feuille d'options, éditeur, confirmations) : une pile, la plus haute se ferme d'abord ----------
 const stack = [];
 

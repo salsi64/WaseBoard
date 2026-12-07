@@ -407,3 +407,21 @@ html.activity .section-title { margin-top: 8px; font-size: 0.8rem; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 .sheet.settings .hint { margin: 4px 2px 14px; }
+
+/* ---------- Volume, raccourcis, diagnostic ---------- */
+.key-badge {
+  flex: none; margin-left: auto; padding: 1px 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
+  font-size: 0.66rem; font-weight: 700; line-height: 1.4; color: var(--muted); white-space: nowrap;
+}
+html.activity .key-badge { display: none; }
+.volume-field { margin: 6px 0 10px; }
+.volume-line { display: flex; align-items: center; gap: 10px; }
+.volume-line input[type='range'] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.btn.small { min-height: 34px; padding: 0 12px; font-size: 0.82rem; }
+.hotkey-capture { margin: 14px 0; padding: 14px; border-radius: 12px; border: 2px dashed var(--accent); text-align: center; font-weight: 700; }
+.sheet.diagnostic { width: min(640px, 100%); }
+.diag-report {
+  margin: 12px 0; padding: 12px; max-height: 46dvh; overflow: auto; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--outline);
+  font-size: 0.78rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.diagnostic .actions { margin-bottom: 10px; }

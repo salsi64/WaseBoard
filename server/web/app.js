@@ -1,11 +1,15 @@
 // WaseBoard web : l'interface. Toute la logique testable est dans logic.js ; ici, le navigateur (DOM, réseau, stockage).
 // Règles : jamais de HTML construit à partir de données (les noms de sons et pseudos sont du texte), aucun style en ligne (CSP),
 // l'API est celle de l'application Windows, authentifiée par la session Discord en « Authorization: Bearer ».
-import { avatar, closeAllOverlays, closeOverlay, h, icon, openOverlay, toast } from './dom.js';
+import { avatar, closeAllOverlays, closeOverlay, downloadText, h, hasOverlay, icon, openOverlay, toast } from './dom.js';
 import { createCategoryUi } from './categories-ui.js';
 import { audioFiles, uploadableGuilds } from './editor-logic.js';
 import { createEditor } from './editor.js';
 import { LANGUAGES, makeTranslator, pickLanguage } from './i18n.js';
+import {
+  CATEGORY_FILE_MAX_BYTES, categoryFileContent, categoryFileName, comboAllowed, comboFromEvent, matchImportedSounds, parseCategoryFile, pingStats,
+  sanitizeHotkeys, sanitizeVolumes, soundForCombo, volumeFor, withHotkey, withVolume,
+} from './local-prefs.js';
 import { createPrefsStore } from './prefs.js';
 import {
   PALETTE, PALETTES, activeUserIds, buildAuthorizeUrl, buildSections, categoryTabs, colorFor, dedupeById, emptyPrefs, errorText, favoriteSounds, filterSounds,
@@ -16,6 +20,8 @@ import {
 const KEYS = { session: 'wb.session', favorites: 'wb.favorites', colors: 'wb.colors', lang: 'wb.lang', palette: 'wb.palette', oauthState: 'wb.oauth_state' };
 const collapsedKey = (userId) => `wb.collapsed.${userId}`;   // sections repliées : un choix d'affichage propre à cet appareil
 const navClosedKey = (userId) => `wb.navclosed.${userId}`;   // groupes repliés de la barre latérale (Serveurs, Catégories) : idem
+const volumesKey = (userId) => `wb.volumes.${userId}`;       // volume de chaque son : local, comme dans l'application Windows
+const hotkeysKey = (userId) => `wb.hotkeys.${userId}`;       // raccourcis clavier : idem
 const LOGO = '/app/icons/icon-192.png';
 
 // ---------- Stockage (le navigateur peut le refuser : on retombe sur la mémoire de la page) ----------
@@ -56,6 +62,8 @@ const state = {
   navClosed: new Set(),               // groupes repliés de la barre latérale
   favorites: new Set(),               // dérivés de prefs (voir applyPrefs)
   colors: {},
+  volumes: {},                        // { idDeSon: 0..2 } propre à ce navigateur
+  hotkeys: {},                        // { idDeSon: 'Ctrl+K' } propre à ce navigateur
   load: 'idle', // idle | loading | error | ready
   installPrompt: null,
 };
@@ -121,6 +129,8 @@ function endSession(messageKey) {
   state.prefs = emptyPrefs();
   state.favorites = new Set();
   state.colors = {};
+  state.volumes = {};
+  state.hotkeys = {};
   stopPolling();
   stopPreview();
   closeAllOverlays();
@@ -221,6 +231,8 @@ function ensurePrefs() {
   applyPrefs();
   state.collapsed = sanitizeIds(loadJson(storage, collapsedKey(state.session.user_id), []));
   state.navClosed = sanitizeIds(loadJson(storage, navClosedKey(state.session.user_id), []));
+  state.volumes = sanitizeVolumes(loadJson(storage, volumesKey(state.session.user_id), {}));
+  state.hotkeys = sanitizeHotkeys(loadJson(storage, hotkeysKey(state.session.user_id), {}));
 }
 
 const syncPrefs = () => { if (prefsStore) prefsStore.sync(); };
@@ -229,6 +241,7 @@ const categoryUi = createCategoryUi({
   t: (key, ...args) => t(key, ...args),
   getState: () => state,
   edit: (change) => { if (prefsStore) prefsStore.edit(change); },
+  exportCategory: inActivity ? null : (name) => exportSounds(name, personalSounds(name)),
 });
 
 // ---------- Page principale ----------
@@ -471,7 +484,9 @@ function renderContent() {
               onclick: () => toggleSection(section.key),
             }, h('span', { class: 'chevron', 'aria-hidden': 'true', text: '▾' }), label)
             : h('span', { class: 'section-toggle static' }, label),
-          personal ? h('button', { class: 'icon-btn section-more', 'aria-label': t('category.more', section.name), onclick: () => categoryUi.openCategorySheet(section.name), text: '⋯' }) : null),
+          personal ? h('button', { class: 'icon-btn section-more', 'aria-label': t('category.more', section.name), onclick: () => categoryUi.openCategorySheet(section.name), text: '⋯' })
+            : inActivity || section.sounds.length === 0 ? null
+              : h('button', { class: 'icon-btn section-more section-export', title: t('category.export.section', title), 'aria-label': t('category.export.section', title), onclick: () => exportSounds(title, section.sounds), text: '💾' })),
         ...(folded ? [] : [personal && section.sounds.length === 0 ? h('p', { class: 'empty-category', text: t('category.empty') }) : h('div', { class: 'grid' }, section.sounds.map(makeCard))]));
     }
   }
@@ -480,10 +495,12 @@ function renderContent() {
 }
 
 function makeCard(sound) {
+  const combo = state.hotkeys[sound.id] || null;
   const card = h('div', { class: 'card', vars: { '--c': colorFor(sound, state.colors) }, 'data-id': sound.id, oncontextmenu: (event) => { event.preventDefault(); openSheet(sound); } },
-    h('button', { class: 'card-main', title: sound.name, 'aria-label': t('sound.play', sound.name), onclick: () => play(sound, card) },
+    h('button', { class: 'card-main', title: combo ? `${sound.name} (${combo})` : sound.name, 'aria-label': t('sound.play', sound.name), 'aria-keyshortcuts': combo, onclick: () => play(sound, card) },
       h('span', { class: 'emoji', 'aria-hidden': 'true', text: sound.emoji || '🔊' }),
       h('span', { class: 'name', text: sound.name }),
+      combo ? h('span', { class: 'key-badge', 'aria-hidden': 'true', text: combo }) : null,
       state.favorites.has(sound.id) ? h('span', { class: 'fav-badge', 'aria-hidden': 'true', text: '★' }) : null),
     h('button', { class: 'card-more', 'aria-label': t('sound.more', sound.name), onclick: () => openSheet(sound), text: '⋯' }),
     h('span', { class: 'who' }));
@@ -568,10 +585,16 @@ function renderStatus() {
 
 // ---------- Actions ----------
 async function play(sound, card) {
-  card.classList.add('bump');
-  setTimeout(() => card.classList.remove('bump'), 150);
+  if (card) {
+    card.classList.add('bump');
+    setTimeout(() => card.classList.remove('bump'), 150);
+  }
   if (navigator.vibrate) navigator.vibrate(12);
-  const result = await api('/play', { method: 'POST', body: { id: sound.id, ...(state.activity ? { guild_id: targetGuildId() } : {}) } });
+  const volume = volumeFor(state.volumes, sound.id);
+  const result = await api('/play', {
+    method: 'POST',
+    body: { id: sound.id, ...(volume !== 1 ? { volume } : {}), ...(state.activity ? { guild_id: targetGuildId() } : {}) },
+  });
   if (result.offline) return toast(t('offline'), 'error');
   if (!result.ok) {
     toast(errorText(result.status, result.data), 'error');
@@ -667,11 +690,117 @@ function openSheet(sound) {
     h('button', { class: 'btn row', onclick: () => { toggleFavorite(sound); closeOverlay(); }, text: `${isFavorite ? '☆' : '★'} ${t(isFavorite ? 'sheet.favorite.remove' : 'sheet.favorite.add')}` }),
     h('button', { class: 'btn row', id: 'sheet-categories', onclick: () => { closeOverlay(); categoryUi.openCategoryPicker(sound); }, text: `📁 ${t('sheet.categories')}` }),
     h('button', { class: 'btn row', onclick: () => { closeOverlay(); previewSound(sound); }, text: `🔈 ${t('sheet.preview')}` }),
+    volumeRow(sound),
+    ...hotkeyRows(sound),
     h('div', { class: 'label', text: t('sheet.color') }),
     h('div', { class: 'swatches' }, swatch(null), PALETTE.map((color) => swatch(color))),
     h('button', { class: 'btn row', onclick: closeOverlay, text: t('sheet.close') }));
   const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) closeOverlay(); } }, sheet);
   openOverlay(overlay);
+}
+
+// ---------- Volume et raccourci de chaque son (propres à ce navigateur, comme dans l'application Windows) ----------
+function saveVolumes() { if (state.session) saveJson(storage, volumesKey(state.session.user_id), state.volumes); }
+function saveHotkeys() { if (state.session) saveJson(storage, hotkeysKey(state.session.user_id), state.hotkeys); }
+
+/** Curseur 0-200 % ; enregistré quand on le lâche. */
+function volumeRow(sound) {
+  const percent = () => Math.round(volumeFor(state.volumes, sound.id) * 100);
+  const label = h('label', { class: 'label', for: 'sound-volume', text: t('sheet.volume', percent()) });
+  const slider = h('input', {
+    type: 'range', id: 'sound-volume', min: 0, max: 200, step: 5, value: percent(),
+    oninput: () => { label.textContent = t('sheet.volume', slider.value); },
+    onchange: () => { state.volumes = withVolume(state.volumes, sound.id, Number(slider.value) / 100); saveVolumes(); },
+  });
+  const reset = h('button', {
+    type: 'button', class: 'btn small', id: 'sound-volume-reset', text: t('sheet.volume.reset'),
+    onclick: () => { slider.value = 100; label.textContent = t('sheet.volume', 100); state.volumes = withVolume(state.volumes, sound.id, 1); saveVolumes(); },
+  });
+  return h('div', { class: 'volume-field' }, label, h('div', { class: 'volume-line' }, slider, reset), h('p', { class: 'hint', text: t('sheet.volume.hint') }));
+}
+
+/** Boutons « définir / modifier / retirer le raccourci » (pas dans l'Activité Discord : le clavier y appartient surtout au jeu). */
+function hotkeyRows(sound) {
+  if (state.activity) return [];
+  const combo = state.hotkeys[sound.id];
+  return [
+    h('button', { class: 'btn row', id: 'sound-hotkey', onclick: () => { closeOverlay(); captureHotkey(sound); }, text: `⌨️ ${combo ? t('sheet.hotkey.change', combo) : t('sheet.hotkey.set')}` }),
+    combo ? h('button', {
+      class: 'btn row', id: 'sound-hotkey-remove', text: `✖️ ${t('sheet.hotkey.remove')}`,
+      onclick: () => { closeOverlay(); state.hotkeys = withHotkey(state.hotkeys, sound.id, null).hotkeys; saveHotkeys(); renderContent(); toast(t('hotkey.removed'), 'success'); },
+    }) : null,
+  ].filter(Boolean);
+}
+
+/** Petite fenêtre qui attend une touche ou une combinaison, puis la donne à ce son. */
+function captureHotkey(sound) {
+  const message = h('p', { class: 'hotkey-capture', 'aria-live': 'polite', text: t('hotkey.waiting') });
+  const onKey = (event) => {
+    if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) return;   // Échap : la pile ferme la fenêtre
+    event.preventDefault();
+    event.stopPropagation();
+    const combo = comboFromEvent(event);
+    if (!combo) return;   // modificateur seul : on attend la touche
+    if (!comboAllowed(combo)) { message.textContent = t('hotkey.reserved', combo); return; }
+    const { hotkeys, previous } = withHotkey(state.hotkeys, sound.id, combo);
+    state.hotkeys = hotkeys;
+    saveHotkeys();
+    closeOverlay(overlay);
+    renderContent();
+    const previousSound = previous && state.sounds.find((item) => item.id === previous);
+    toast(previousSound ? t('hotkey.moved', combo, previousSound.name, sound.name) : t('hotkey.saved', combo, sound.name), 'success');
+  };
+  const overlay = h('div', { class: 'overlay confirm', role: 'presentation', onclick: (event) => { if (event.target === overlay) closeOverlay(overlay); } },
+    h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('hotkey.title', sound.name) },
+      h('h2', { text: t('hotkey.title', sound.name) }),
+      h('p', { class: 'hint', text: t('hotkey.prompt') }),
+      message,
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => closeOverlay(overlay), text: t('editor.cancel') }))));
+  document.addEventListener('keydown', onKey, true);
+  overlay.addEventListener('wb-close', () => document.removeEventListener('keydown', onKey, true));
+  openOverlay(overlay, { focus: false });
+}
+
+/** Raccourci pressé hors d'un champ de saisie et sans fenêtre ouverte : joue le son. */
+function onHotkey(event) {
+  if (!state.session || !ui.main || state.load !== 'ready' || state.activity || hasOverlay() || event.repeat) return false;
+  const target = event.target;
+  if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return false;
+  const combo = comboFromEvent(event);
+  const id = combo && soundForCombo(state.hotkeys, combo);
+  const sound = id && state.sounds.find((item) => item.id === id);
+  if (!sound) return false;
+  event.preventDefault();
+  play(sound, ui.cards && ui.cards.get(sound.id) ? ui.cards.get(sound.id)[0] : null);
+  return true;
+}
+
+// ---------- Export / import de catégories (.wbcat.json, même format que l'application Windows) ----------
+function personalSounds(name) {
+  const category = state.prefs.categories.find((item) => item.name === name);
+  if (!category) return [];
+  const byId = new Map(state.sounds.map((sound) => [sound.id, sound]));
+  return category.ids.map((id) => byId.get(id)).filter(Boolean);
+}
+
+function exportSounds(name, sounds) {
+  downloadText(categoryFileName(name), categoryFileContent(name, sounds));
+  toast(t('category.export.done', name, sounds.length), 'success');
+}
+
+async function importCategoryFile(file) {
+  if (!file) return;
+  if (file.size > CATEGORY_FILE_MAX_BYTES) return toast(t('category.import.tooBig'), 'error');
+  let parsed;
+  try { parsed = parseCategoryFile(await file.text()); } catch { parsed = { error: 'invalid' }; }
+  if (parsed.error) return toast(t(parsed.error === 'empty' ? 'category.import.empty' : 'category.import.invalid'), 'error');
+  const { ids, missing } = matchImportedSounds(parsed.refs, state.sounds);
+  if (ids.length === 0) return toast(t('category.import.none'), 'error');
+  const suggested = parsed.name || file.name.replace(/\.wbcat\.json$|\.json$/i, '');
+  const name = await categoryUi.importCategory(suggested, ids);
+  if (!name) return;
+  selectTab(personalKey(name));
+  toast(missing ? t('category.import.partial', name, ids.length, missing) : t('category.import.done', name, ids.length), missing ? 'info' : 'success');
 }
 
 function toggleFavorite(sound) {
@@ -741,6 +870,7 @@ async function previewSound(sound) {
   if (!response.ok) return toast(t('preview.error', `HTTP ${response.status}`), 'error');
   const url = URL.createObjectURL(await response.blob());
   const audio = new Audio(url);
+  audio.volume = Math.min(1, volumeFor(state.volumes, sound.id));   // un élément audio ne monte pas au-delà de 100 %
   preview = { audio, url };
   const range = trimRange(sound);
   if (range) {
@@ -791,6 +921,10 @@ async function openInvite(url) {
 function openSettings() {
   const session = state.session;
   const inviteUrl = state.config && isInviteUrl(state.config.invite_url) ? state.config.invite_url : null;
+  const importInput = h('input', {
+    type: 'file', hidden: true, accept: '.json,application/json', id: 'import-file',
+    onchange: (event) => { const file = event.target.files && event.target.files[0]; event.target.value = ''; closeOverlay(); importCategoryFile(file); },
+  });
   const row = h('div', { class: 'palettes', role: 'group', 'aria-label': t('settings.palette') });
   row.append(...PALETTES.map((entry) => h('button', {
     type: 'button', class: 'palette', 'data-palette': entry.id, 'aria-pressed': String(palette === entry.id), onclick: () => choosePalette(entry.id, row),
@@ -804,12 +938,94 @@ function openSettings() {
     inviteUrl ? h('button', { class: 'btn row', id: 'invite-bot', onclick: () => openInvite(inviteUrl), text: `➕ ${t('settings.invite')}` }) : null,
     inviteUrl ? h('p', { class: 'hint', text: t('settings.invite.hint') }) : null,
     h('button', { class: 'btn row', onclick: () => { closeOverlay(); toggleLanguage(); }, text: `🌐 ${t('menu.language')}` }),
+    state.activity ? null : h('button', { class: 'btn row', id: 'import-category', onclick: () => importInput.click(), text: `📥 ${t('category.import')}` }),
+    state.activity ? null : h('p', { class: 'hint', text: t('category.import.hint') }),
+    importInput,
+    h('button', { class: 'btn row', id: 'open-diagnostic', onclick: () => { closeOverlay(); openDiagnostic(); }, text: `🩺 ${t('diag.open')}` }),
     state.installPrompt && !state.activity ? h('button', { class: 'btn row', onclick: installApp, text: `⬇️ ${t('menu.install')}` }) : null,
     state.activity ? null : h('button', { class: 'btn row', onclick: () => { closeOverlay(); logout(); }, text: `🚪 ${t('menu.logout')}` }),
     h('div', { class: 'about', text: t('menu.about', (state.config && state.config.version) || '') }),
     h('button', { class: 'btn row', onclick: closeOverlay, text: t('sheet.close') }));
   const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) closeOverlay(); } }, sheet);
   openOverlay(overlay);
+}
+
+// ---------- Diagnostic (comme Paramètres › Diagnostic de l'application Windows) ----------
+const PING_SAMPLES = 5;
+
+/** Temps d'aller-retour vers /health (publique, minimale) : quelques mesures espacées. */
+async function measurePing() {
+  const samples = [];
+  let error = null;
+  for (let i = 0; i < PING_SAMPLES; i++) {
+    const start = performance.now();
+    try {
+      const response = await fetch('/health', { cache: 'no-store', credentials: 'omit' });
+      if (!response.ok) { error = `HTTP ${response.status}`; continue; }
+      await response.text();
+      samples.push(performance.now() - start);
+    } catch { error = t('offline'); }
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+  }
+  return { stats: pingStats(samples), error };
+}
+
+function displayMode() {
+  if (state.activity) return t('diag.report.mode.activity');
+  return window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? t('diag.report.mode.installed') : t('diag.report.mode.browser');
+}
+
+async function buildReport() {
+  const [ping, status] = await Promise.all([measurePing(), api(`/status?strict=1${guildQuery('&')}`)]);
+  const data = status.ok && status.data ? status.data : {};
+  const voice = voiceSummary(status.ok ? status.data : null);
+  const features = Array.isArray(data.features) ? [...data.features].sort() : [];
+  const lines = [
+    t('diag.report.title'),
+    t('diag.report.client', (state.config && state.config.version) || '?', displayMode()),
+    t('diag.report.browser', navigator.userAgent),
+    t('diag.report.language', lang, palette),
+    '',
+    t('diag.report.server', window.location.host),
+    t('diag.report.serverVersion', data.server_version || '?'),
+    t('diag.report.features', features.join(', ') || '?'),
+    ping.stats ? t('diag.report.ping', ping.stats.count, ping.stats.median, ping.stats.min, ping.stats.max) : t('diag.report.pingFailed', ping.error || '?'),
+    '',
+    voice.connected ? t('diag.report.voiceOn', voice.channel || '?', voice.guildName || '?') : t('diag.report.voiceOff'),
+    t('diag.report.session', state.session ? state.session.username || state.session.user_id : '—'),
+    t('diag.report.counts', state.sounds.length, state.guilds.length, state.prefs.categories.length, Object.keys(state.hotkeys).length),
+  ];
+  return lines.join('\n');
+}
+
+function openDiagnostic() {
+  const output = h('pre', { class: 'diag-report', tabindex: 0, text: t('diag.running') });
+  const copy = h('button', { class: 'btn primary', id: 'diag-copy', disabled: true, text: t('diag.copy') });
+  const rerun = h('button', { class: 'btn', id: 'diag-rerun', disabled: true, text: t('diag.rerun') });
+  let report = '';
+  const run = async () => {
+    copy.disabled = true;
+    rerun.disabled = true;
+    output.textContent = t('diag.running');
+    report = await buildReport();
+    if (!overlay.isConnected) return;
+    output.textContent = report;
+    copy.disabled = false;
+    rerun.disabled = false;
+  };
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(report); toast(t('diag.copied'), 'success'); } catch { toast(t('diag.copyFailed'), 'error'); }
+  });
+  rerun.addEventListener('click', run);
+  const sheet = h('div', { class: 'sheet diagnostic', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('diag.title') },
+    h('h2', { text: `🩺 ${t('diag.title')}` }),
+    h('p', { class: 'hint', text: t('diag.intro') }),
+    output,
+    h('div', { class: 'actions' }, rerun, copy),
+    h('button', { class: 'btn row', onclick: () => closeOverlay(overlay), text: t('sheet.close') }));
+  const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) closeOverlay(overlay); } }, sheet);
+  openOverlay(overlay);
+  run();
 }
 
 function toggleLanguage() {
@@ -831,6 +1047,7 @@ window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeOverlay();
   else if (event.key === '/' && ui.search && document.activeElement === document.body) { event.preventDefault(); ui.search.focus(); }
+  else onHotkey(event);
 });
 
 // ---------- Activité Discord ----------
