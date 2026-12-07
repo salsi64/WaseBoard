@@ -295,6 +295,8 @@
   "trim.none": "Aucune",
   "trim.new_category": "+ Nouvelle catégorie",
   "trim.volume": "VOLUME",
+  "trim.volume_scope": "Sur le serveur :",
+  "trim.volume_scope_tooltip": "Ce son est affiché dans plusieurs serveurs : chacun garde son propre volume. C'est celui du serveur où le bot joue qui compte.",
   "trim.volume_reset": "Revenir à 100 %",
   "trim.volume_down": "Réduire",
   "trim.volume_up": "Amplifier",

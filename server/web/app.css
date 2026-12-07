@@ -414,7 +414,6 @@ html.activity .section-title { margin-top: 8px; font-size: 0.8rem; }
   font-size: 0.66rem; font-weight: 700; line-height: 1.4; color: var(--muted); white-space: nowrap;
 }
 html.activity .key-badge { display: none; }
-.volume-field { margin: 6px 0 10px; }
 .volume-line { display: flex; align-items: center; gap: 10px; }
 .volume-line input[type='range'] { flex: 1; min-width: 0; accent-color: var(--accent); }
 .btn.small { min-height: 34px; padding: 0 12px; font-size: 0.82rem; }
@@ -425,3 +424,46 @@ html.activity .key-badge { display: none; }
   font-size: 0.78rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 .diagnostic .actions { margin-bottom: 10px; }
+
+/* ---------- Éditeur « Éditer / Personnaliser le son » : même disposition que la fenêtre de l'application ---------- */
+.ed-identity { display: flex; align-items: flex-end; gap: 14px; margin-top: 8px; }
+.ed-thumb-wrap { position: relative; flex: none; }
+.ed-thumb {
+  position: relative; display: grid; place-items: center; width: 68px; height: 68px; padding: 0; border: 0; border-radius: 16px;
+  background: linear-gradient(135deg, var(--c, var(--accent)), var(--accent-2)); font-size: 2rem; color: var(--on-accent);
+}
+.ed-thumb:disabled { opacity: 1; cursor: default; }
+.ed-thumb.empty .ed-thumb-emoji { font-size: 1.6rem; opacity: 0.85; }
+.ed-thumb-badge {
+  position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--outline); color: var(--text); font-size: 0.7rem;
+}
+.ed-fav {
+  position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--outline); background: var(--surface); color: var(--muted); font-size: 0.85rem;
+}
+.ed-fav.on { color: #fbbf24; border-color: #fbbf24; }
+.ed-name { flex: 1; min-width: 0; }
+.ed-name .label { display: block; margin: 0 0 6px; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.editor input[readonly] { opacity: 0.75; }
+.ed-emoji-panel { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--outline); }
+.ed-swatches { margin-bottom: 0; }
+.ed-swatches .swatch { width: 32px; height: 32px; }
+.ed-categories { border: 1px solid var(--outline); border-radius: 12px; background: var(--surface-2); }
+.ed-categories summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; cursor: pointer; list-style: none; }
+.ed-categories summary::-webkit-details-marker { display: none; }
+.ed-categories summary::after { content: '▾'; margin-left: auto; color: var(--muted); }
+.ed-categories[open] summary::after { content: '▴'; }
+.ed-categories .share-list, .ed-categories .new-category { padding: 0 14px; }
+.ed-cat-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-group { margin: 8px 0 2px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ed-line { display: flex; align-items: center; gap: 8px; }
+.ed-line .label { margin: 0; }
+.field .ed-line { margin-bottom: 6px; }
+.ed-line .spacer { flex: 1; }
+.ed-chip { min-width: 52px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); font-size: 0.8rem; text-align: center; }
+.ed-scope select { flex: 1; min-height: 38px; }
+.ed-scope .hint { margin: 0; white-space: nowrap; }
+.icon-btn.small { width: 32px; height: 32px; font-size: 0.9rem; }
+.ed-total { margin-top: 6px; }
+.editor .row-wrap .spacer { flex: 1; }

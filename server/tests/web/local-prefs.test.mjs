@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   categoryFileContent, categoryFileName, cleanVolume, comboAllowed, comboFromEvent, freeCategoryName, keyName, matchImportedSounds,
   parseCategoryFile, pingStats, sanitizeHotkeys, sanitizeVolumes, soundForCombo, volumeFor, withHotkey, withVolume,
+  defaultVolumeGuild, playGuildId, soundGuilds, withoutSoundVolumes,
 } from '../../web/local-prefs.js';
 
 test('volume : borné à 0-200 %, arrondi au pour-cent, le volume normal n\'est pas gardé', () => {
@@ -20,6 +21,40 @@ test('volume : borné à 0-200 %, arrondi au pour-cent, le volume normal n\'est 
   assert.equal(volumeFor({}, '__proto__'), 1);
   assert.deepEqual(withVolume({ a: 0.5 }, 'a', 1), {});
   assert.deepEqual(withVolume({}, 'b', 1.5), { b: 1.5 });
+});
+
+test('volume par serveur : un son partagé garde un réglage différent dans chaque serveur', () => {
+  // Bug signalé : amplifier un son dans un serveur l'amplifiait aussi dans tous les autres où il est partagé.
+  let volumes = withVolume({}, 's1', 1.8, 'g1');
+  assert.deepEqual(volumes, { 'g1:s1': 1.8 });
+  assert.equal(volumeFor(volumes, 's1', 'g1'), 1.8);
+  assert.equal(volumeFor(volumes, 's1', 'g2'), 1);
+  // L'ancien réglage commun reste la valeur par défaut des serveurs sans réglage propre…
+  volumes = { s1: 1.5 };
+  assert.equal(volumeFor(volumes, 's1', 'g2'), 1.5);
+  // … et un serveur peut revenir à 100 % malgré lui (clé gardée, même au nettoyage).
+  volumes = withVolume(volumes, 's1', 1, 'g2');
+  assert.deepEqual(volumes, { s1: 1.5, 'g2:s1': 1 });
+  assert.deepEqual(sanitizeVolumes(volumes), volumes);
+  assert.equal(volumeFor(volumes, 's1', 'g2'), 1);
+  assert.equal(volumeFor(volumes, 's1', 'g3'), 1.5);
+  // Égal à la valeur par défaut : rien à garder.
+  assert.deepEqual(withVolume(volumes, 's1', 1.5, 'g2'), { s1: 1.5 });
+  assert.deepEqual(withoutSoundVolumes({ s1: 1.5, 'g2:s1': 1, 'g2:s10': 0.5 }, 's1'), { 'g2:s10': 0.5 });
+});
+
+test('volume par serveur : serveurs du son, serveur de lecture et serveur montré par défaut', () => {
+  const guilds = [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }];
+  const sound = { id: 's1', guild_id: 'g1' };
+  assert.deepEqual(soundGuilds(sound, guilds, { g2: ['s1'], g3: ['s9'] }).map((g) => g.id), ['g1', 'g2']);
+  assert.deepEqual(soundGuilds(sound, guilds, null).map((g) => g.id), ['g1']);
+  assert.equal(playGuildId(sound, 'g2'), 'g2');
+  assert.equal(playGuildId(sound, null), 'g1');
+  const choices = [{ id: 'g1' }, { id: 'g2' }];
+  assert.equal(defaultVolumeGuild(choices, { voiceGuildId: 'g2', tab: 'g1', originId: 'g1' }), 'g2');
+  assert.equal(defaultVolumeGuild(choices, { voiceGuildId: 'g9', tab: 'g2', originId: 'g1' }), 'g2');
+  assert.equal(defaultVolumeGuild(choices, { tab: 'favorites', originId: 'g1' }), 'g1');
+  assert.equal(defaultVolumeGuild([], { originId: 'g1' }), null);
 });
 
 test('raccourcis : touche indépendante de la disposition, modificateurs dans l\'ordre', () => {

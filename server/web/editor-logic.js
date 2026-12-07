@@ -1,7 +1,8 @@
 // Logique pure de l'éditeur de sons (ajout, modification, découpe) : aucune dépendance au navigateur, testée avec Node
 // (server/tests/web/editor-logic.test.mjs). Les règles reprennent celles de l'application Windows (fenêtre « Ajouter / Éditer
 // le son ») : emoji obligatoire à l'ajout, portion d'au moins 100 ms, son entier = aucune découpe enregistrée, doublons signalés.
-import { trimRange } from './logic.js';
+import { withVolume } from './local-prefs.js';
+import { addCategory, setColor, setMembership, toggleFavorite, trimRange } from './logic.js';
 
 export const ALLOWED_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.wma'];
 export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;      // limite du serveur (client_max_size)
@@ -231,4 +232,31 @@ export function diffShares(initial, desired) {
   return desired
     .filter((choice) => !choice.locked && before.has(choice.guildId) && before.get(choice.guildId) !== choice.member)
     .map((choice) => ({ guild_id: choice.guildId, action: choice.member ? 'add' : 'remove' }));
+}
+
+// ---------- Réglages personnels dans l'éditeur (favori, couleur, catégories, volume par serveur), comme la fenêtre Windows ----------
+
+/** Texte du bouton des catégories : « Aucune », « A » ou « A +2 » (même rendu que l'application). */
+export function choiceSummary(names, none) {
+  if (names.length === 0) return none;
+  return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
+}
+
+/**
+ * Applique aux préférences synchronisées ce que l'éditeur a choisi pour un son : favori, couleur (null = automatique) et catégories
+ * personnelles (les nouvelles sont créées). Rien de changé : renvoie le même objet (le magasin n'envoie alors rien).
+ */
+export function applyPersonalEdits(prefs, soundId, { favorite, color, categories }) {
+  let next = prefs;
+  if (prefs.favorites.includes(soundId) !== Boolean(favorite)) next = toggleFavorite(next, soundId);
+  if ((prefs.colors[soundId] || null) !== (color ? color.toUpperCase() : null)) next = setColor(next, soundId, color);
+  const wanted = new Set(categories);
+  for (const name of wanted) next = addCategory(next, name);
+  for (const category of next.categories) next = setMembership(next, category.name, soundId, wanted.has(category.name));
+  return next;
+}
+
+/** Volumes choisis dans l'éditeur ({ idServeur: volume } ; clé '' = sans serveur) appliqués au dictionnaire local. */
+export function applyVolumeEdits(volumes, soundId, edits) {
+  return Object.entries(edits).reduce((next, [guildId, volume]) => withVolume(next, soundId, volume, guildId || null), volumes);
 }

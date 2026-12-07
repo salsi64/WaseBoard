@@ -8,7 +8,7 @@ import { createEditor } from './editor.js';
 import { LANGUAGES, makeTranslator, pickLanguage } from './i18n.js';
 import {
   CATEGORY_FILE_MAX_BYTES, categoryFileContent, categoryFileName, comboAllowed, comboFromEvent, matchImportedSounds, parseCategoryFile, pingStats,
-  sanitizeHotkeys, sanitizeVolumes, soundForCombo, volumeFor, withHotkey, withVolume,
+  playGuildId, sanitizeHotkeys, sanitizeVolumes, soundForCombo, volumeFor, withHotkey,
 } from './local-prefs.js';
 import { createPrefsStore } from './prefs.js';
 import {
@@ -590,7 +590,7 @@ async function play(sound, card) {
     setTimeout(() => card.classList.remove('bump'), 150);
   }
   if (navigator.vibrate) navigator.vibrate(12);
-  const volume = volumeFor(state.volumes, sound.id);
+  const volume = volumeFor(state.volumes, sound.id, playGuildId(sound, targetGuildId()));   // le volume du serveur où le son va jouer
   const result = await api('/play', {
     method: 'POST',
     body: { id: sound.id, ...(volume !== 1 ? { volume } : {}), ...(state.activity ? { guild_id: targetGuildId() } : {}) },
@@ -686,11 +686,10 @@ function openSheet(sound) {
   });
   const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': sound.name },
     h('h2', { vars: { '--c': colorFor(sound, state.colors) } }, h('span', { class: 'emoji', 'aria-hidden': 'true', text: sound.emoji || '🔊' }), h('span', { text: sound.name })),
-    sound.can_edit ? h('button', { class: 'btn row', id: 'edit-sound', onclick: () => { closeOverlay(); editor.openEdit(sound); }, text: `✏️ ${t('sheet.edit')}` }) : null,
+    h('button', { class: 'btn row', id: 'edit-sound', onclick: () => { closeOverlay(); editor.openEdit(sound); }, text: `✏️ ${t(sound.can_edit ? 'sheet.edit' : 'sheet.customize')}` }),
     h('button', { class: 'btn row', onclick: () => { toggleFavorite(sound); closeOverlay(); }, text: `${isFavorite ? '☆' : '★'} ${t(isFavorite ? 'sheet.favorite.remove' : 'sheet.favorite.add')}` }),
     h('button', { class: 'btn row', id: 'sheet-categories', onclick: () => { closeOverlay(); categoryUi.openCategoryPicker(sound); }, text: `📁 ${t('sheet.categories')}` }),
     h('button', { class: 'btn row', onclick: () => { closeOverlay(); previewSound(sound); }, text: `🔈 ${t('sheet.preview')}` }),
-    volumeRow(sound),
     ...hotkeyRows(sound),
     h('div', { class: 'label', text: t('sheet.color') }),
     h('div', { class: 'swatches' }, swatch(null), PALETTE.map((color) => swatch(color))),
@@ -699,25 +698,9 @@ function openSheet(sound) {
   openOverlay(overlay);
 }
 
-// ---------- Volume et raccourci de chaque son (propres à ce navigateur, comme dans l'application Windows) ----------
+// ---------- Volume (réglé dans l'éditeur, par serveur) et raccourci de chaque son : propres à ce navigateur, comme dans l'application ----------
 function saveVolumes() { if (state.session) saveJson(storage, volumesKey(state.session.user_id), state.volumes); }
 function saveHotkeys() { if (state.session) saveJson(storage, hotkeysKey(state.session.user_id), state.hotkeys); }
-
-/** Curseur 0-200 % ; enregistré quand on le lâche. */
-function volumeRow(sound) {
-  const percent = () => Math.round(volumeFor(state.volumes, sound.id) * 100);
-  const label = h('label', { class: 'label', for: 'sound-volume', text: t('sheet.volume', percent()) });
-  const slider = h('input', {
-    type: 'range', id: 'sound-volume', min: 0, max: 200, step: 5, value: percent(),
-    oninput: () => { label.textContent = t('sheet.volume', slider.value); },
-    onchange: () => { state.volumes = withVolume(state.volumes, sound.id, Number(slider.value) / 100); saveVolumes(); },
-  });
-  const reset = h('button', {
-    type: 'button', class: 'btn small', id: 'sound-volume-reset', text: t('sheet.volume.reset'),
-    onclick: () => { slider.value = 100; label.textContent = t('sheet.volume', 100); state.volumes = withVolume(state.volumes, sound.id, 1); saveVolumes(); },
-  });
-  return h('div', { class: 'volume-field' }, label, h('div', { class: 'volume-line' }, slider, reset), h('p', { class: 'hint', text: t('sheet.volume.hint') }));
-}
 
 /** Boutons « définir / modifier / retirer le raccourci » (pas dans l'Activité Discord : le clavier y appartient surtout au jeu). */
 function hotkeyRows(sound) {
@@ -870,7 +853,7 @@ async function previewSound(sound) {
   if (!response.ok) return toast(t('preview.error', `HTTP ${response.status}`), 'error');
   const url = URL.createObjectURL(await response.blob());
   const audio = new Audio(url);
-  audio.volume = Math.min(1, volumeFor(state.volumes, sound.id));   // un élément audio ne monte pas au-delà de 100 %
+  audio.volume = Math.min(1, volumeFor(state.volumes, sound.id, playGuildId(sound, targetGuildId())));   // un élément audio ne monte pas au-delà de 100 %
   preview = { audio, url };
   const range = trimRange(sound);
   if (range) {
@@ -897,6 +880,9 @@ const editor = createEditor({
   getState: () => state,
   refresh: refreshCatalog,
   currentTab: () => state.tab,
+  voiceGuildId: targetGuildId,
+  editPrefs: (change) => { if (prefsStore) prefsStore.edit(change); },
+  setVolumes: (volumes) => { state.volumes = volumes; saveVolumes(); },
 });
 
 // ---------- Paramètres : compte, palette, langue ----------

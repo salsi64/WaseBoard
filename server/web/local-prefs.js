@@ -7,6 +7,9 @@ const validId = (value) => typeof value === 'string' && value.length > 0 && valu
 const ENTRIES_MAX = 2000;
 
 // ---------- Volume de chaque son (0 à 200 %, comme le curseur de l'application ; envoyé avec POST /play) ----------
+// Un même son peut être affiché dans plusieurs serveurs (catégories partagées) : son volume se règle PAR SERVEUR, clé
+// « idServeur:idSon ». L'ancienne clé « idSon » seule (avant ce découpage) reste la valeur par défaut de tous les serveurs.
+// Même règle dans l'application Windows (AppSettings.GuildSoundVolumes).
 export const VOLUME_MIN = 0;
 export const VOLUME_MAX = 2;
 
@@ -17,28 +20,66 @@ export function cleanVolume(value) {
   return Math.round(Math.min(Math.max(number, VOLUME_MIN), VOLUME_MAX) * 100) / 100;
 }
 
-/** { idDeSon: volume } lu du stockage, nettoyé ; le volume normal (1) n'est pas gardé. */
+export const volumeKey = (guildId, id) => (guildId ? `${guildId}:${id}` : id);
+const isGuildKey = (key) => key.includes(':');
+
+/**
+ * { clé: volume } lu du stockage, nettoyé. Une ancienne clé à 100 % n'est pas gardée ; une clé de serveur l'est (elle peut
+ * justement ramener ce serveur à 100 % quand l'ancien réglage commun vaut autre chose).
+ */
 export function sanitizeVolumes(value) {
   const result = {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
-  for (const [id, raw] of Object.entries(value).slice(0, ENTRIES_MAX)) {
+  for (const [key, raw] of Object.entries(value).slice(0, ENTRIES_MAX)) {
     const volume = cleanVolume(raw);
-    if (validId(id) && volume !== null && volume !== 1) result[id] = volume;
+    if (validId(key) && volume !== null && (volume !== 1 || isGuildKey(key))) result[key] = volume;
   }
   return result;
 }
 
-export function volumeFor(volumes, id) {
-  const volume = volumes && Object.hasOwn(volumes, id) ? cleanVolume(volumes[id]) : null;
-  return volume === null ? 1 : volume;
+function stored(volumes, key) {
+  return volumes && Object.hasOwn(volumes, key) ? cleanVolume(volumes[key]) : null;
 }
 
-/** Nouveau dictionnaire avec ce volume (1 ou invalide : retiré). */
-export function withVolume(volumes, id, value) {
+/** Volume du son dans ce serveur : son réglage propre, sinon l'ancien réglage commun, sinon 100 %. */
+export function volumeFor(volumes, id, guildId = null) {
+  const own = guildId ? stored(volumes, volumeKey(guildId, id)) : null;
+  if (own !== null) return own;
+  const shared = stored(volumes, id);
+  return shared === null ? 1 : shared;
+}
+
+/** Nouveau dictionnaire avec ce volume pour ce serveur (sans serveur : l'ancien réglage commun). Égal à la valeur par défaut : retiré. */
+export function withVolume(volumes, id, value, guildId = null) {
   const next = { ...volumes };
+  const key = volumeKey(guildId, id);
   const volume = cleanVolume(value);
-  if (volume === null || volume === 1) delete next[id]; else next[id] = volume;
+  const fallback = guildId ? volumeFor(volumes, id) : 1;
+  if (volume === null || volume === fallback) delete next[key]; else next[key] = volume;
   return next;
+}
+
+/** Oublie tous les volumes d'un son (supprimé). */
+export function withoutSoundVolumes(volumes, id) {
+  const next = {};
+  for (const [key, value] of Object.entries(volumes || {})) if (key !== id && !key.endsWith(`:${id}`)) next[key] = value;
+  return next;
+}
+
+/** Serveurs (parmi les vôtres) où ce son est affiché : son serveur d'origine et ceux où il est partagé. */
+export function soundGuilds(sound, guilds, shared) {
+  return (guilds || []).filter((guild) => guild.id === sound.guild_id || ((shared && shared[guild.id]) || []).includes(sound.id));
+}
+
+/** Serveur où le son va jouer : celui du salon vocal (ou de l'Activité), sinon son serveur d'origine. */
+export function playGuildId(sound, voiceGuildId) {
+  return voiceGuildId || sound.guild_id || null;
+}
+
+/** Serveur dont l'éditeur montre le volume en premier : salon vocal, sinon onglet ouvert, sinon origine, sinon le premier. */
+export function defaultVolumeGuild(choices, { voiceGuildId = null, tab = null, originId = null } = {}) {
+  const ids = choices.map((guild) => guild.id);
+  return [voiceGuildId, tab, originId].find((id) => id && ids.includes(id)) || ids[0] || null;
 }
 
 // ---------- Raccourcis clavier (actifs quand la page a le focus : un navigateur n'a pas de raccourci global) ----------
