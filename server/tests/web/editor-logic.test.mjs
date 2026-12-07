@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALLOWED_EXTENSIONS, EMOJI_CHOICES, MAX_UPLOAD_BYTES, audioFiles, clampSelection, computePeaks, defaultNameFromFile, defaultUploadGuild,
+  ALLOWED_EXTENSIONS, EMOJI_CHOICES, MAX_UPLOAD_BYTES, applyPersonalEdits, applyVolumeEdits, audioFiles, choiceSummary, clampSelection, computePeaks, defaultNameFromFile, defaultUploadGuild,
   diffShares, extensionOf, findDuplicate, firstGrapheme, formatClock, isAllowedFilename, isEmoji, isFullRange, moveHandle, patchBody,
   selectionFromSound, selectionToTrim, sha256Hex, shareChoices, uploadFields, uploadableGuilds, validateForm,
 } from '../../web/editor-logic.js';
@@ -184,4 +184,23 @@ test('catégories partagées : qui peut quoi, et requêtes à faire', () => {
   desired[2].member = false;     // G3 : retirer
   desired[0].member = false;     // G1 (serveur d'origine) : verrouillé, jamais retiré
   assert.deepEqual(diffShares(choices, desired), [{ guild_id: 'G2', action: 'add' }, { guild_id: 'G3', action: 'remove' }]);
+});
+
+test("éditeur : réglages personnels appliqués d'un coup, comme à l'enregistrement de la fenêtre Windows", () => {
+  const prefs = { favorites: ['s2'], colors: { s1: '#F97316' }, categories: [{ name: 'Mèmes', ids: ['s1'] }, { name: 'Calme', ids: [] }], order: ['Mèmes', 'Calme'] };
+  // Rien de changé : le même objet (aucun envoi au serveur).
+  assert.equal(applyPersonalEdits(prefs, 's1', { favorite: false, color: '#f97316', categories: ['Mèmes'] }), prefs);
+  const next = applyPersonalEdits(prefs, 's1', { favorite: true, color: null, categories: ['Calme', 'Nouvelle'] });
+  assert.deepEqual(next.favorites, ['s2', 's1']);
+  assert.deepEqual(next.colors, {});
+  assert.deepEqual(next.categories, [{ name: 'Mèmes', ids: [] }, { name: 'Calme', ids: ['s1'] }, { name: 'Nouvelle', ids: ['s1'] }]);
+  assert.deepEqual(next.order, ['Mèmes', 'Calme', 'Nouvelle']);
+  assert.equal(choiceSummary([], 'Aucune'), 'Aucune');
+  assert.equal(choiceSummary(['A'], 'Aucune'), 'A');
+  assert.equal(choiceSummary(['A', 'B', 'C'], 'Aucune'), 'A +2');
+});
+
+test('éditeur : volumes par serveur appliqués sans toucher aux autres serveurs', () => {
+  const volumes = applyVolumeEdits({ s1: 1.5, 'g9:s1': 0.4 }, 's1', { g1: 2, g2: 1.5, '': 1.5 });
+  assert.deepEqual(volumes, { s1: 1.5, 'g9:s1': 0.4, 'g1:s1': 2 });
 });

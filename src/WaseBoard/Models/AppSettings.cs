@@ -73,8 +73,13 @@ namespace WaseBoard.Models
         /// <summary>Raccourcis clavier par son (ID → raccourci, ex: "Ctrl+Alt+1"), préférence locale.</summary>
         public Dictionary<string, string> SoundHotkeys { get; set; } = new();
 
-        /// <summary>Volume individuel par son (ID → volume 0.0-1.5), préférence locale.</summary>
+        /// <summary>Volume individuel par son (ID → volume 0.0-2.0), préférence locale. Depuis le réglage par serveur
+        /// (GuildSoundVolumes), c'est la valeur par défaut des serveurs où le son n'a pas de réglage propre.</summary>
         public Dictionary<string, float> SoundVolumes { get; set; } = new();
+
+        /// <summary>Volume d'un son dans un serveur précis (« idServeur:idSon » → volume 0.0-2.0), préférence locale : un son
+        /// partagé dans plusieurs serveurs garde un volume différent dans chacun (voir SoundVolumeRules).</summary>
+        public Dictionary<string, float> GuildSoundVolumes { get; set; } = new();
 
         /// <summary>Couleur choisie par son (ID → "#RRGGBB"), préférence locale. Absent = couleur automatique dérivée de l'ID.</summary>
         public Dictionary<string, string> SoundColors { get; set; } = new();

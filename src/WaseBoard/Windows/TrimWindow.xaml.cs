@@ -29,6 +29,14 @@ namespace WaseBoard.Windows
         public bool Locked { get; init; }
     }
 
+    /// <summary>Volume d'un son dans un serveur où il est affiché (un son partagé garde un volume différent dans chaque serveur).</summary>
+    public sealed class VolumeScope
+    {
+        public string GuildId { get; init; } = "";
+        public string GuildName { get; init; } = "";
+        public float Volume { get; init; } = 1f;
+    }
+
     /// <summary>Ce que la fenêtre d'édition sait d'un son existant en plus de son nom/emoji/découpe : réglages locaux
     /// (volume, couleur, favori, catégories personnelles), catégories partagées des serveurs et nom du fichier.</summary>
     public sealed class EditExtras
@@ -46,6 +54,12 @@ namespace WaseBoard.Windows
         public IReadOnlyList<string> LocalCategories { get; init; } = Array.Empty<string>();
         public IReadOnlyCollection<string> SelectedLocalCategories { get; init; } = Array.Empty<string>();
         public IReadOnlyList<SharedCategoryChoice> SharedCategories { get; init; } = Array.Empty<SharedCategoryChoice>();
+
+        /// <summary>Volume du son dans chaque serveur où il est affiché. Vide : un seul réglage commun (Volume).</summary>
+        public IReadOnlyList<VolumeScope> VolumeScopes { get; init; } = Array.Empty<VolumeScope>();
+
+        /// <summary>Serveur dont le volume est montré en premier (salon vocal, sinon section où l'on a cliqué, sinon origine).</summary>
+        public string? InitialVolumeScope { get; init; }
     }
 
     /// <summary>
@@ -104,6 +118,12 @@ namespace WaseBoard.Windows
         private bool _initFavorite;
         private string? _initColor;
         private double _initVolume = 100;
+
+        // Volume par serveur (en %) : le curseur montre celui du serveur choisi dans VolumeScopeCombo.
+        private readonly List<VolumeScope> _volumeScopes = new();
+        private readonly Dictionary<string, double> _scopeVolumes = new();
+        private Dictionary<string, double> _initScopeVolumes = new();
+        private string? _currentScope;
         private HashSet<string> _initLocal = new();
         private Dictionary<string, bool> _initShared = new();
 
@@ -118,6 +138,9 @@ namespace WaseBoard.Windows
 
         /// <summary>Volume individuel choisi (1.0 = 100 %). Mode Edit uniquement.</summary>
         public float ResultVolume { get; private set; } = 1f;
+
+        /// <summary>Volume choisi pour chaque serveur (idServeur → 0.0-2.0) ; vide si le son n'avait qu'un réglage commun.</summary>
+        public IReadOnlyDictionary<string, float> ResultScopeVolumes => _scopeVolumes.ToDictionary(kv => kv.Key, kv => (float)(kv.Value / 100.0));
         public bool ResultFavorite { get; private set; }
 
         /// <summary>Couleur choisie ("#RRGGBB"), null = automatique.</summary>
@@ -193,6 +216,23 @@ namespace WaseBoard.Windows
                     FileNameText.Text = extras.FileName;
 
                     VolumeSlider.Value = Math.Clamp(Math.Round(extras.Volume * 100), 0, 200);
+                    if (extras.VolumeScopes.Count > 0)
+                    {
+                        foreach (var scope in extras.VolumeScopes)
+                        {
+                            _volumeScopes.Add(scope);
+                            _scopeVolumes[scope.GuildId] = Math.Clamp(Math.Round(scope.Volume * 100), 0, 200);
+                        }
+                        var first = extras.InitialVolumeScope is { } wanted && _scopeVolumes.ContainsKey(wanted) ? wanted : _volumeScopes[0].GuildId;
+                        VolumeSlider.Value = _scopeVolumes[first];
+                        _currentScope = first;
+                        if (_volumeScopes.Count > 1)
+                        {
+                            VolumeScopeCombo.ItemsSource = _volumeScopes;
+                            VolumeScopeCombo.SelectedItem = _volumeScopes.First(s => s.GuildId == first);
+                            VolumeScopeRow.Visibility = Visibility.Visible;
+                        }
+                    }
 
                     _localCategories.AddRange(extras.LocalCategories);
                     foreach (var c in extras.SelectedLocalCategories) _selectedLocal.Add(c);
@@ -206,6 +246,7 @@ namespace WaseBoard.Windows
             _initFavorite = _isFavorite;
             _initColor = _colorHex;
             _initVolume = VolumeSlider.Value;
+            _initScopeVolumes = new Dictionary<string, double>(_scopeVolumes);
             _initLocal = new HashSet<string>(_selectedLocal);
             _initShared = _sharedChoices.ToDictionary(s => s.GuildId, s => s.IsMember);
             _initialized = true;
@@ -430,7 +471,8 @@ namespace WaseBoard.Windows
                 || EmojiBox.Text.Trim() != _initEmoji
                 || _isFavorite != _initFavorite
                 || _colorHex != _initColor
-                || Math.Abs(VolumeSlider.Value - _initVolume) > 0.01
+                || (_currentScope is null && Math.Abs(VolumeSlider.Value - _initVolume) > 0.01)
+                || _scopeVolumes.Any(kv => !_initScopeVolumes.TryGetValue(kv.Key, out var was) || Math.Abs(was - kv.Value) > 0.01)
                 || _replacementPath is not null
                 || !_selectedLocal.SetEquals(_initLocal)
                 || _sharedChoices.Any(s => _initShared.TryGetValue(s.GuildId, out var was) && was != s.IsMember)
@@ -625,6 +667,7 @@ namespace WaseBoard.Windows
         private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (VolumeChip is null || ResetVolumeButton is null) return; // encore en cours d'InitializeComponent
+            if (_currentScope is not null) _scopeVolumes[_currentScope] = VolumeSlider.Value;
             var percent = (int)Math.Round(VolumeSlider.Value);
             VolumeChip.Text = $"{percent}%";
             ResetVolumeButton.Visibility = percent == 100 ? Visibility.Hidden : Visibility.Visible;
@@ -637,6 +680,14 @@ namespace WaseBoard.Windows
         {
             var factor = 0.4 + (VolumeSlider.Value / 200.0) * 1.2;
             foreach (var (bar, _) in _bars) bar.RenderTransform = new ScaleTransform(1, factor);
+        }
+
+        /// <summary>Autre serveur choisi : le curseur montre son volume (celui du serveur précédent reste gardé).</summary>
+        private void VolumeScopeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (VolumeScopeCombo.SelectedItem is not VolumeScope scope || scope.GuildId == _currentScope) return;
+            _currentScope = scope.GuildId;
+            VolumeSlider.Value = _scopeVolumes[scope.GuildId];
         }
 
         private void VolumeMinus_Click(object sender, RoutedEventArgs e) => VolumeSlider.Value = Math.Max(0, VolumeSlider.Value - 5);

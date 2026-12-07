@@ -292,10 +292,21 @@ namespace WaseBoard.Services
             SaveSettings();
         }
 
-        public void SetVolume(SoundItem item, float volume)
+        /// <summary>Serveur du salon vocal où le bot est avec vous (dernier statut reçu), sinon null.</summary>
+        public string? VoiceGuildId { get; private set; }
+
+        /// <summary>Volume du son dans ce serveur (null : le réglage commun). Voir SoundVolumeRules.</summary>
+        public float VolumeFor(SoundItem item, string? guildId)
+            => SoundVolumeRules.For(Settings.GuildSoundVolumes, Settings.SoundVolumes, item.Id, guildId);
+
+        /// <summary>Volume à utiliser pour jouer le son maintenant : celui du serveur où il va jouer.</summary>
+        public float PlaybackVolume(SoundItem item) => VolumeFor(item, SoundVolumeRules.PlayGuild(VoiceGuildId, item.GuildId));
+
+        /// <summary>Enregistre le volume du son pour ce serveur seulement (null : le réglage commun, valeur par défaut de tous les serveurs).</summary>
+        public void SetVolume(SoundItem item, string? guildId, float volume)
         {
-            item.Volume = volume;
-            Settings.SoundVolumes[item.Id] = volume;
+            if (!SoundVolumeRules.Set(Settings.GuildSoundVolumes, Settings.SoundVolumes, item.Id, guildId, volume)) return;
+            item.Volume = SoundVolumeRules.Fallback(Settings.SoundVolumes, item.Id);
             SaveSettings();
         }
 
@@ -820,7 +831,7 @@ namespace WaseBoard.Services
 
                 Settings.FavoriteSoundIds.Remove(item.Id);
                 Settings.SoundHotkeys.Remove(item.Id);
-                Settings.SoundVolumes.Remove(item.Id);
+                SoundVolumeRules.Forget(Settings.GuildSoundVolumes, Settings.SoundVolumes, item.Id);
                 Settings.SoundColors.Remove(item.Id);
                 Settings.SoundOrder.Remove(item.Id);
                 foreach (var list in Settings.Categories.Values) list.Remove(item.Id);
@@ -1001,6 +1012,8 @@ namespace WaseBoard.Services
                     string? channel = doc.RootElement.TryGetProperty("channel", out var ch) && ch.ValueKind == JsonValueKind.String ? ch.GetString() : null;
                     string? guildId = doc.RootElement.TryGetProperty("guild_id", out var gi) && gi.ValueKind == JsonValueKind.String ? gi.GetString() : null;
                     string? guildName = doc.RootElement.TryGetProperty("guild_name", out var g) && g.ValueKind == JsonValueKind.String ? g.GetString() : null;
+
+                    VoiceGuildId = connected ? guildId : null;   // le volume d'un son dépend du serveur où il va jouer
 
                     var members = new List<UserActivity>();
                     if (doc.RootElement.TryGetProperty("channel_members", out var membersArray))

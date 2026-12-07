@@ -26,9 +26,9 @@ export async function decodeAudio(arrayBuffer) {
 /**
  * Crée l'éditeur de découpe. `labels` : textes déjà traduits { start, end, play, stop, all, hint }.
  * Renvoie { element, setAudio(decoded, selection), getSelection(), stop(), destroy() } ; `onChange(selection)` à chaque
- * déplacement de poignée.
+ * déplacement de poignée. `getGain()` : volume de l'écoute (0 à 2, le volume choisi dans l'éditeur ; 0 = aperçu coupé).
  */
-export function createTrimEditor({ labels, onChange }) {
+export function createTrimEditor({ labels, onChange, getGain = () => 1 }) {
   let decoded = null;
   let selection = { start: 0, end: 0 };
   let source = null;
@@ -172,7 +172,9 @@ export function createTrimEditor({ labels, onChange }) {
     stop();
     source = context.createBufferSource();
     source.buffer = decoded.buffer;
-    source.connect(context.destination);
+    const gain = context.createGain();
+    gain.gain.value = Math.max(0, getGain());
+    source.connect(gain).connect(context.destination);
     const startedAt = context.currentTime;
     const length = selection.end - selection.start;
     source.onended = stop;

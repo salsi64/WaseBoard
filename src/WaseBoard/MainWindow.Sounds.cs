@@ -200,7 +200,8 @@ namespace WaseBoard
             var menu = new ContextMenu();
 
             var editItem = new MenuItem { Header = Loc.T("sounds.menu.edit") };
-            editItem.Click += async (_, _) => await EditSoundAsync(item);
+            // Section d'un serveur où l'on a cliqué : son volume est montré en premier dans l'éditeur.
+            editItem.Click += async (_, _) => await EditSoundAsync(item, FindEnclosingSection(button) is { IsShared: true } clicked ? clicked.CategoryKey : null);
             menu.Items.Add(editItem);
 
             // Retirer de la catégorie EXACTE d'où l'on a cliqué (pas "toutes les catégories"),
@@ -275,7 +276,7 @@ namespace WaseBoard
 
         /// <summary>« Éditer… » : rouvre la fenêtre d'édition sur le son COMPLET (gardé par le serveur) avec la portion
         /// actuelle déjà placée ; nom et emoji sont modifiables au passage. Un seul appel au serveur pour tout enregistrer.</summary>
-        private async Task EditSoundAsync(SoundItem item)
+        private async Task EditSoundAsync(SoundItem item, string? sectionGuildId = null)
         {
             // Son d'un autre (ni auteur ni admin) : la fenêtre ne propose que les réglages locaux, sans besoin du fichier.
             var canEdit = item.CanEdit;
@@ -296,11 +297,17 @@ namespace WaseBoard
             TimeSpan? start = item.TrimStartMs is { } s ? TimeSpan.FromMilliseconds(s) : null;
             TimeSpan? end = item.TrimEndMs is { } e ? TimeSpan.FromMilliseconds(e) : null;
             var localCategories = _library.GetCategoriesInOrder();
+            // Un volume par serveur où le son est affiché (son serveur d'origine et ceux où il est partagé).
+            var volumeScopes = _sharedCategories.Where(s => s.GuildId == item.GuildId || s.SoundIds.Contains(item.Id))
+                .Select(s => new VolumeScope { GuildId = s.GuildId, GuildName = StripSharedPrefix(s.GuildName), Volume = _library.VolumeFor(item, s.GuildId) })
+                .ToList();
             var extras = new EditExtras
             {
                 CanEditShared = canEdit,
                 CanReplaceFile = _library.ServerSupports("replace_file"),
                 Volume = item.Volume,
+                VolumeScopes = volumeScopes,
+                InitialVolumeScope = SoundVolumeRules.DefaultScope(volumeScopes.Select(s => s.GuildId).ToList(), _library.VoiceGuildId, sectionGuildId, item.GuildId),
                 IsFavorite = item.IsFavorite,
                 ColorHex = item.ColorHex,
                 FileName = item.Name + item.Extension,
@@ -344,9 +351,19 @@ namespace WaseBoard
 
             // Réglages locaux (volume, couleur, favori, catégories personnelles) : appliqués tout de suite, sans serveur.
             var localChanged = fileReplaced;
-            if (Math.Abs(window.ResultVolume - item.Volume) > 0.001f)
+            if (volumeScopes.Count > 0)
             {
-                _library.SetVolume(item, window.ResultVolume);
+                // Chaque serveur garde son volume : régler l'un ne touche pas aux autres.
+                foreach (var (guildId, volume) in window.ResultScopeVolumes)
+                {
+                    if (Math.Abs(volume - _library.VolumeFor(item, guildId)) <= 0.001f) continue;
+                    _library.SetVolume(item, guildId, volume);
+                    localChanged = true;
+                }
+            }
+            else if (Math.Abs(window.ResultVolume - item.Volume) > 0.001f)
+            {
+                _library.SetVolume(item, null, window.ResultVolume);
                 localChanged = true;
             }
             if (!string.Equals(window.ResultColorHex, item.ColorHex, StringComparison.OrdinalIgnoreCase))

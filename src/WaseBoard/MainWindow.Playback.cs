@@ -154,7 +154,7 @@ namespace WaseBoard
             try
             {
                 _micFeed.Volume = _library.Settings.MicFeedVolume;
-                _micFeed.Play(item.Id, localPath, item.Volume, trimStart, trimEnd);
+                _micFeed.Play(item.Id, localPath, _library.PlaybackVolume(item), trimStart, trimEnd);
             }
             catch (Exception ex)
             {
@@ -171,7 +171,7 @@ namespace WaseBoard
         private async Task PlayAndPollAsync(SoundItem item)
         {
             item.IsPlaying = true; // optimiste : corrigé par le prochain sondage si le serveur dit le contraire
-            var ok = await _library.PlayOnServerAsync(item.Id, item.Volume);
+            var ok = await _library.PlayOnServerAsync(item.Id, _library.PlaybackVolume(item));   // le volume du serveur où le son va jouer
             if (!ok)
             {
                 item.IsPlaying = false; // rien n'a réellement démarré, pas la peine d'attendre le sondage
@@ -223,7 +223,7 @@ namespace WaseBoard
             var defaultDevice = AudioPlaybackService.GetDefaultOutputDevice();
             if (defaultDevice is null) return;
 
-            var volume = item.Volume * _library.Settings.LocalPlaybackVolume;
+            var volume = _library.PlaybackVolume(item) * _library.Settings.LocalPlaybackVolume;
             // Le fichier en cache est le son COMPLET : un son découpé ne joue que sa portion gardée, comme sur le serveur.
             TimeSpan? trimStart = item.TrimStartMs is { } startMs ? TimeSpan.FromMilliseconds(startMs) : null;
             TimeSpan? trimEnd = item.TrimEndMs is { } endMs ? TimeSpan.FromMilliseconds(endMs) : null;
