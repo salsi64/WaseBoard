@@ -33,7 +33,9 @@ jobs:
           load: true
           tags: waseboard-server:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Le cache n'est qu'une accélération : s'il ne peut pas être écrit (run lancé en retard sur une PR déjà
+          # fusionnée → « cache write denied: token has no writable scopes »), la construction ne doit pas échouer.
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: L'image démarre-t-elle ? (import des modules, ffmpeg présent)
         run: |
